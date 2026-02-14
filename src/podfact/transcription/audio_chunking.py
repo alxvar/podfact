@@ -10,6 +10,7 @@ from pydub import AudioSegment
 from pydub.silence import detect_silence
 
 from podfact.config import Settings
+from podfact.exceptions import AudioProcessingError
 from podfact.transcription.client import TranscriptResult, WordTimestamp, transcribe_file
 
 if TYPE_CHECKING:
@@ -17,12 +18,14 @@ if TYPE_CHECKING:
 
 
 def check_location_type(location: str) -> str | None:
+    if not location:
+        return None
     try:
         result = urlparse(location)
         if all([result.scheme, result.netloc, result.scheme in {"http", "https"}]):
             return "url"
     except AttributeError:
-        pass # Not a URL format
+        pass  # Not a URL format
     if Path(location).exists():
         return "path"
     return None
@@ -118,16 +121,28 @@ async def transcribe_with_chunking(
         # Download audio
         location_type = check_location_type(audio_path_or_url)
         if location_type is None:
-            raise ValueError(f"Unsupported location type for: {audio_path_or_url}")
+            raise AudioProcessingError(
+                f"Audio location is not a valid URL or existing file path: {audio_path_or_url}"
+            )
 
-        if location_type == "url":
-            await download_audio(audio_url, download_path)
-        else:
-            shutil.copy(audio_path_or_url, download_path)
+        try:
+            if location_type == "url":
+                await download_audio(audio_path_or_url, download_path)
+            else:
+                shutil.copy(audio_path_or_url, download_path)
+        except Exception as exc:
+            raise AudioProcessingError(
+                f"Failed to retrieve audio from {audio_path_or_url}"
+            ) from exc
 
         # Check duration and split if needed
-        duration = get_duration_seconds(download_path)
-        chunk_paths = split_audio(download_path, chunks_dir, settings.max_audio_chunk_minutes)
+        try:
+            duration = get_duration_seconds(download_path)
+            chunk_paths = split_audio(download_path, chunks_dir, settings.max_audio_chunk_minutes)
+        except Exception as exc:
+            raise AudioProcessingError(
+                f"Failed to process audio file: {exc}"
+            ) from exc
 
         if len(chunk_paths) == 1 and chunk_paths[0] == download_path:
             # No chunking needed - single file

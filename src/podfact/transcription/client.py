@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from mistralai import Mistral
 
 from podfact.config import Settings
+from podfact.exceptions import TranscriptionError
 
 if TYPE_CHECKING:
     from podfact.rate_limiter import RateLimiter
@@ -42,10 +43,15 @@ async def transcribe_url(
                 timestamp_granularities=["word"],
             )
 
-    if rate_limiter:
-        response = await rate_limiter.call_with_retry(_do_call)
-    else:
-        response = await _do_call()
+    try:
+        if rate_limiter:
+            response = await rate_limiter.call_with_retry(_do_call)
+        else:
+            response = await _do_call()
+    except TranscriptionError:
+        raise
+    except Exception as exc:
+        raise TranscriptionError(f"Transcription failed for URL: {audio_url}") from exc
 
     words = [
         WordTimestamp(text=seg.text, start=seg.start, end=seg.end)
@@ -73,10 +79,15 @@ async def transcribe_file(
                     timestamp_granularities=["word"],
                 )
 
-    if rate_limiter:
-        response = await rate_limiter.call_with_retry(_do_call)
-    else:
-        response = await _do_call()
+    try:
+        if rate_limiter:
+            response = await rate_limiter.call_with_retry(_do_call)
+        else:
+            response = await _do_call()
+    except TranscriptionError:
+        raise
+    except Exception as exc:
+        raise TranscriptionError(f"Transcription failed for file: {file_path}") from exc
 
     words = [
         WordTimestamp(text=seg.text, start=seg.start, end=seg.end)

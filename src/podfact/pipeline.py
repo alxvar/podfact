@@ -17,6 +17,7 @@ from podfact.agents.researcher import research_agent
 from podfact.agents.schemas import ResearchSource
 from podfact.agents.verifier import verifier_agent
 from podfact.config import Settings
+from podfact.exceptions import PipelineStageError
 from podfact.rate_limiter import RateLimiter
 from podfact.db.models import (
     Audio,
@@ -473,11 +474,18 @@ async def run_pipeline(
             await _update_job_status(session, job_id, JobStatus.COMPLETED)
             logger.info("Job %s: Pipeline completed successfully", job_id)
 
-        except Exception as e:
+        except PipelineStageError as e:
             logger.exception("Job %s: Pipeline failed", job_id)
             await _update_job_status(
                 session, job_id, JobStatus.FAILED, error=str(e)
             )
             raise
+        except Exception as e:
+            logger.exception("Job %s: Pipeline failed", job_id)
+            stage = job.status.value if job.status != JobStatus.COMPLETED else "unknown"
+            await _update_job_status(
+                session, job_id, JobStatus.FAILED, error=str(e)
+            )
+            raise PipelineStageError(stage, str(e)) from e
 
     await engine.dispose()
