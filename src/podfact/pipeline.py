@@ -17,6 +17,7 @@ from podfact.agents.researcher import research_agent
 from podfact.agents.schemas import ResearchSource
 from podfact.agents.verifier import verifier_agent
 from podfact.config import Settings
+from podfact.rate_limiter import RateLimiter
 from podfact.db.models import (
     Audio,
     Claim,
@@ -84,9 +85,16 @@ async def _research_and_verify_claim(
             research_prompt = f"Claim to verify: {claim.text}"
 
         # Research
-        research_result = await research_agent.run(
-            research_prompt, deps=deps, model=deps.settings.model
-        )
+        if deps.rate_limiter:
+            research_result = await deps.rate_limiter.call_with_retry(
+                lambda p=research_prompt: research_agent.run(
+                    p, deps=deps, model=deps.settings.model
+                )
+            )
+        else:
+            research_result = await research_agent.run(
+                research_prompt, deps=deps, model=deps.settings.model
+            )
 
         if debug_writer:
             debug_writer.write_agent_run(
@@ -125,9 +133,16 @@ async def _research_and_verify_claim(
         )
 
         # Verify
-        verify_result = await verifier_agent.run(
-            verify_prompt, model=deps.settings.model
-        )
+        if deps.rate_limiter:
+            verify_result = await deps.rate_limiter.call_with_retry(
+                lambda p=verify_prompt: verifier_agent.run(
+                    p, model=deps.settings.model
+                )
+            )
+        else:
+            verify_result = await verifier_agent.run(
+                verify_prompt, model=deps.settings.model
+            )
 
         if debug_writer:
             debug_writer.write_agent_run(
@@ -197,6 +212,18 @@ async def run_pipeline(
     settings.ensure_dirs()
     debug_writer = DebugWriter(debug_dir) if debug_dir else None
     engine = create_async_engine(settings.database_url, echo=False)
+    rate_limiter = RateLimiter(
+        requests_per_second=settings.mistral_requests_per_second,
+        max_retries=settings.mistral_max_retries,
+        base_backoff_seconds=settings.mistral_base_backoff_seconds,
+        max_backoff_seconds=settings.mistral_max_backoff_seconds,
+    )
+    tavily_rate_limiter = RateLimiter(
+        requests_per_second=settings.tavily_requests_per_minute / 60.0,
+        max_retries=settings.tavily_max_retries,
+        base_backoff_seconds=settings.tavily_base_backoff_seconds,
+        max_backoff_seconds=settings.tavily_max_backoff_seconds,
+    )
 
     async with AsyncSession(engine, expire_on_commit=False) as session:
         try:
@@ -230,7 +257,8 @@ async def run_pipeline(
                 else:
                     # Fresh transcription needed
                     transcript_result = await transcribe_with_chunking(
-                        job.audio_path_or_url, job_id, settings
+                        job.audio_path_or_url, job_id, settings,
+                        rate_limiter=rate_limiter,
                     )
                     transcript_file.parent.mkdir(parents=True, exist_ok=True)
                     with transcript_file.open("w", encoding="utf-8") as f:
@@ -273,7 +301,8 @@ async def run_pipeline(
 
                 sentences = split_into_sentences(transcript_result.text)
                 batch_results = await segment_transcript(
-                    transcript_result.text, settings, debug_writer=debug_writer
+                    transcript_result.text, settings,
+                    debug_writer=debug_writer, rate_limiter=rate_limiter,
                 )
                 segments_data = resolve_segments(batch_results, sentences)
 
@@ -336,8 +365,10 @@ async def run_pipeline(
                         f"Transcript segment (topic: {segment.topic}):\n\n"
                         f"{segment.text}"
                     )
-                    result = await claim_extractor_agent.run(
-                        prompt, model=settings.model
+                    result = await rate_limiter.call_with_retry(
+                        lambda p=prompt: claim_extractor_agent.run(
+                            p, model=settings.model
+                        )
                     )
 
                     if debug_writer:
@@ -400,6 +431,8 @@ async def run_pipeline(
                 deps = AgentDeps(
                     tavily_client=AsyncTavilyClient(api_key=settings.tavily_api_key),
                     settings=settings,
+                    rate_limiter=rate_limiter,
+                    tavily_rate_limiter=tavily_rate_limiter,
                 )
 
                 semaphore = asyncio.Semaphore(settings.max_concurrent_claims)

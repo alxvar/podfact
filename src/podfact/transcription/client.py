@@ -1,9 +1,15 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mistralai import Mistral
 
 from podfact.config import Settings
+
+if TYPE_CHECKING:
+    from podfact.rate_limiter import RateLimiter
 
 
 @dataclass
@@ -20,14 +26,26 @@ class TranscriptResult:
     duration_seconds: float
 
 
-async def transcribe_url(audio_url: str, settings: Settings) -> TranscriptResult:
+async def transcribe_url(
+    audio_url: str,
+    settings: Settings,
+    *,
+    rate_limiter: RateLimiter | None = None,
+) -> TranscriptResult:
     """Transcribe audio from a URL using Mistral Voxtral."""
-    async with Mistral(api_key=settings.mistral_api_key) as client:
-        response = await client.audio.transcriptions.complete_async(
-            model="voxtral-mini-latest",
-            file_url=audio_url,
-            timestamp_granularities=["word"],
-        )
+
+    async def _do_call():
+        async with Mistral(api_key=settings.mistral_api_key) as client:
+            return await client.audio.transcriptions.complete_async(
+                model="voxtral-mini-latest",
+                file_url=audio_url,
+                timestamp_granularities=["word"],
+            )
+
+    if rate_limiter:
+        response = await rate_limiter.call_with_retry(_do_call)
+    else:
+        response = await _do_call()
 
     words = [
         WordTimestamp(text=seg.text, start=seg.start, end=seg.end)
@@ -38,15 +56,27 @@ async def transcribe_url(audio_url: str, settings: Settings) -> TranscriptResult
     return TranscriptResult(text=response.text, words=words, duration_seconds=duration)
 
 
-async def transcribe_file(file_path: Path, settings: Settings) -> TranscriptResult:
+async def transcribe_file(
+    file_path: Path,
+    settings: Settings,
+    *,
+    rate_limiter: RateLimiter | None = None,
+) -> TranscriptResult:
     """Transcribe a local audio file using Mistral Voxtral."""
-    async with Mistral(api_key=settings.mistral_api_key) as client:
-        with open(file_path, "rb") as f:
-            response = await client.audio.transcriptions.complete_async(
-                model="voxtral-mini-latest",
-                file={"content": f, "file_name": file_path.name},
-                timestamp_granularities=["word"],
-            )
+
+    async def _do_call():
+        async with Mistral(api_key=settings.mistral_api_key) as client:
+            with open(file_path, "rb") as f:
+                return await client.audio.transcriptions.complete_async(
+                    model="voxtral-mini-latest",
+                    file={"content": f, "file_name": file_path.name},
+                    timestamp_granularities=["word"],
+                )
+
+    if rate_limiter:
+        response = await rate_limiter.call_with_retry(_do_call)
+    else:
+        response = await _do_call()
 
     words = [
         WordTimestamp(text=seg.text, start=seg.start, end=seg.end)

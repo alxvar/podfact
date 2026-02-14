@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from podfact.agents.segmenter import segmenter_agent
 from podfact.agents.schemas import SegmentationResult
 from podfact.config import Settings
 from podfact.debug import DebugWriter
+
+if TYPE_CHECKING:
+    from podfact.rate_limiter import RateLimiter
 
 
 _ABBREVIATIONS = frozenset({
@@ -55,6 +59,7 @@ async def segment_transcript(
     settings: Settings,
     *,
     debug_writer: DebugWriter | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> list[tuple[SegmentationResult, int]]:
     """Segment a transcript into logical sections using LLM.
 
@@ -80,7 +85,12 @@ async def segment_transcript(
         numbered = number_sentences(batch)
 
         prompt = f"Segment the following numbered sentences into logical groups:\n\n{numbered}"
-        result = await segmenter_agent.run(prompt, model=settings.model)
+        if rate_limiter:
+            result = await rate_limiter.call_with_retry(
+                lambda p=prompt: segmenter_agent.run(p, model=settings.model)
+            )
+        else:
+            result = await segmenter_agent.run(prompt, model=settings.model)
 
         if debug_writer:
             debug_writer.write_agent_run(

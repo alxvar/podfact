@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import httpx
@@ -8,6 +11,9 @@ from pydub.silence import detect_silence
 
 from podfact.config import Settings
 from podfact.transcription.client import TranscriptResult, WordTimestamp, transcribe_file
+
+if TYPE_CHECKING:
+    from podfact.rate_limiter import RateLimiter
 
 
 def check_location_type(location: str) -> str | None:
@@ -95,6 +101,8 @@ async def transcribe_with_chunking(
     audio_path_or_url: str,
     job_id: str,
     settings: Settings,
+    *,
+    rate_limiter: RateLimiter | None = None,
 ) -> TranscriptResult:
     """Download, chunk if needed, transcribe, and stitch results.
 
@@ -123,7 +131,7 @@ async def transcribe_with_chunking(
 
         if len(chunk_paths) == 1 and chunk_paths[0] == download_path:
             # No chunking needed - single file
-            result = await transcribe_file(download_path, settings)
+            result = await transcribe_file(download_path, settings, rate_limiter=rate_limiter)
             return result
 
         # Transcribe each chunk and stitch
@@ -132,7 +140,7 @@ async def transcribe_with_chunking(
         cumulative_offset = 0.0
 
         for chunk_path in chunk_paths:
-            chunk_result = await transcribe_file(chunk_path, settings)
+            chunk_result = await transcribe_file(chunk_path, settings, rate_limiter=rate_limiter)
 
             all_text_parts.append(chunk_result.text)
 

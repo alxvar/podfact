@@ -31,7 +31,19 @@ class Settings(BaseSettings):
 
     # Research-verification loop
     max_verification_rounds: int = 3
-    max_concurrent_claims: int = 5
+    max_concurrent_claims: int = 1
+
+    # Rate limiting — Mistral
+    mistral_requests_per_second: float = 1.0
+    mistral_max_retries: int = 5
+    mistral_base_backoff_seconds: float = 2.0
+    mistral_max_backoff_seconds: float = 60.0
+
+    # Rate limiting — Tavily
+    tavily_requests_per_minute: float = 100.0  # dev tier default
+    tavily_max_retries: int = 5
+    tavily_base_backoff_seconds: float = 2.0
+    tavily_max_backoff_seconds: float = 60.0
 
     @property
     def transcripts_dir(self) -> Path:

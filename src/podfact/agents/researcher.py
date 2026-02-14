@@ -31,11 +31,18 @@ async def search_web(ctx: RunContext[AgentDeps], query: str) -> str:
     Args:
         query: The search query to look up.
     """
-    response = await ctx.deps.tavily_client.search(
-        query=query,
-        max_results=5,
-        include_raw_content=False,
-    )
+    if ctx.deps.tavily_rate_limiter:
+        response = await ctx.deps.tavily_rate_limiter.call_with_retry(
+            lambda q=query: ctx.deps.tavily_client.search(
+                query=q, max_results=5, include_raw_content=False,
+            )
+        )
+    else:
+        response = await ctx.deps.tavily_client.search(
+            query=query,
+            max_results=5,
+            include_raw_content=False,
+        )
 
     results = []
     for r in response["results"]:
